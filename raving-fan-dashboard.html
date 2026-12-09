@@ -11,6 +11,10 @@
   - Tabs are fetched by NAME (see TABS config), so re-ordering or re-creating
     tabs in the sheet won't break the dashboard. Columns are matched by their
     header text, so adding/moving columns is safe too.
+  - "% Solicited" is computed from two weekly input columns to the right of
+    Notes: "Review Requests Sent" (Review Champ) and "First-Time Client Jobs
+    Completed" (Zoho, completed jobs excluding repeat/existing clients).
+    Weeks or tabs without both numbers show a dash.
   - Historical scorecard tabs (e.g. "Q1 & Q2 2026") are listed in HISTORY_TABS
     and merged into the trend line / trailing averages automatically. Tabs
     named "Q<n> <year>" (e.g. "Q3 2026") for the last four quarters are
@@ -299,6 +303,7 @@ h1, h2, h3, h4, h5 { font-family: 'Syne', sans-serif; }
               <th class="py-2 px-3 font-medium text-center">&#128257; Referrals</th>
               <th class="py-2 px-3 font-medium text-center">&#9851;&#65039; Repeat</th>
               <th class="py-2 px-3 font-medium text-center">&#128293; Fan Score</th>
+              <th class="py-2 px-3 font-medium text-center" title="Review requests sent &divide; first-time client jobs completed (repeat clients excluded)">&#128202; % Solicited</th>
               <th class="py-2 px-3 font-medium">Notes</th>
             </tr>
           </thead>
@@ -772,6 +777,10 @@ function metricKey(name) {
   return null;
 }
 
+function countOrNull(text) {
+  return /^\d+$/.test(text) ? parseInt(text, 10) : null;
+}
+
 function parseScorecard(rows) {
   const data = [];
   // The gviz endpoint types each column by majority content and BLANKS cells
@@ -784,11 +793,12 @@ function parseScorecard(rows) {
   const col = mapColumns(rows[hIdx], {
     weekBegin: 'week beginning', weekEnd: 'week ending', reviews: '5-star',
     mentions: 'mentioning staff', referrals: 'referred leads',
-    repeat: 'repeat clients', fanScore: 'total fan score', notes: 'notes'
+    repeat: 'repeat clients', fanScore: 'total fan score', notes: 'notes',
+    requests: 'requests sent', firstTimeJobs: 'first-time'
   });
   // Recover gviz-blanked header labels from the sheet's fixed column order:
   // Week Beginning, Week Ending, Reviews, Mentions, Referrals, Repeat,
-  // Fan Score, Notes.
+  // Fan Score, Notes, Review Requests Sent, First-Time Client Jobs Completed.
   if (col.weekBegin >= 0) {
     const b = col.weekBegin;
     if (col.weekEnd < 0) col.weekEnd = b + 1;
@@ -798,6 +808,8 @@ function parseScorecard(rows) {
     if (col.repeat < 0) col.repeat = b + 5;
     if (col.fanScore < 0) col.fanScore = b + 6;
     if (col.notes < 0) col.notes = b + 7;
+    if (col.requests < 0) col.requests = b + 8;
+    if (col.firstTimeJobs < 0) col.firstTimeJobs = b + 9;
   }
   for (let i = hIdx + 1; i < rows.length; i++) {
     const r = rows[i];
@@ -820,7 +832,14 @@ function parseScorecard(rows) {
     const csvFanScore = parseInt(cellText(r, col.fanScore)) || 0;
     const fanScore = csvFanScore > 0 ? csvFanScore : (reviews + mentions + referrals + repeat);
     const notes = cellText(r, col.notes);
-    data.push({ weekBegin: cellText(r, col.weekBegin), weekEnd, reviews, mentions, referrals, repeat, fanScore, notes });
+    // % Solicited = review requests sent / first-time client jobs completed
+    // (repeat clients excluded). Null unless both inputs are filled in, so
+    // older tabs and not-yet-entered weeks render as a dash, not 0%.
+    const requests = countOrNull(cellText(r, col.requests));
+    const firstTimeJobs = countOrNull(cellText(r, col.firstTimeJobs));
+    const pctSolicited = (requests !== null && firstTimeJobs)
+      ? Math.round(requests / firstTimeJobs * 100) : null;
+    data.push({ weekBegin: cellText(r, col.weekBegin), weekEnd, reviews, mentions, referrals, repeat, fanScore, notes, requests, firstTimeJobs, pctSolicited });
   }
   return data;
 }
@@ -1128,6 +1147,7 @@ function renderScorecardTable() {
       <td class="py-2 px-3 text-center">${w.referrals}</td>
       <td class="py-2 px-3 text-center">${w.repeat}</td>
       <td class="py-2 px-3 text-center font-bold ${fanScoreClass(w.fanScore)}">${w.fanScore}</td>
+      <td class="py-2 px-3 text-center"${w.pctSolicited === null ? '' : ` title="${w.requests} of ${w.firstTimeJobs} first-time client jobs"`}>${w.pctSolicited === null ? '&mdash;' : w.pctSolicited + '%'}</td>
       <td class="py-2 px-3 text-gray-500 text-xs max-w-[200px] truncate">${w.notes}</td>
     </tr>
   `).join('');
