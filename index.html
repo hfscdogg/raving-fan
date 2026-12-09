@@ -789,8 +789,26 @@ function parseScorecard(rows) {
   // by "Week Beginning" alone (column A is string-typed and always survives).
   let hIdx = findHeaderRow(rows, ['week ending', 'total fan score']);
   if (hIdx < 0) hIdx = findHeaderRow(rows, ['week beginning']);
-  if (hIdx < 0) return data;
-  const col = mapColumns(rows[hIdx], {
+  // In a tab where column A holds almost nothing but dates (e.g. the archived
+  // "Q1 & Q2 2026" tab) gviz types column A as a date column too and blanks
+  // "Week Beginning" as well, so no header row survives. Locate the week rows
+  // directly instead: the first row with two adjacent date cells (Week
+  // Beginning, Week Ending) followed by a count or blank cell.
+  let dateCol = -1;
+  if (hIdx < 0) {
+    for (let i = 0; i < rows.length && dateCol < 0; i++) {
+      const r = rows[i] || [];
+      for (let c = 0; c + 2 < r.length; c++) {
+        if (DATE_RE.test(cellText(r, c)) && DATE_RE.test(cellText(r, c + 1)) && /^\d*$/.test(cellText(r, c + 2))) {
+          dateCol = c;
+          hIdx = i - 1; // week rows start here; the row above is the (blanked) header
+          break;
+        }
+      }
+    }
+  }
+  if (hIdx < 0 && dateCol < 0) return data;
+  const col = mapColumns(rows[hIdx] || [], {
     weekBegin: 'week beginning', weekEnd: 'week ending', reviews: '5-star',
     mentions: 'mentioning staff', referrals: 'referred leads',
     repeat: 'repeat clients', fanScore: 'total fan score', notes: 'notes',
@@ -799,6 +817,7 @@ function parseScorecard(rows) {
   // Recover gviz-blanked header labels from the sheet's fixed column order:
   // Week Beginning, Week Ending, Reviews, Mentions, Referrals, Repeat,
   // Fan Score, Notes, Review Requests Sent, First-Time Client Jobs Completed.
+  if (col.weekBegin < 0 && dateCol >= 0) col.weekBegin = dateCol;
   if (col.weekBegin >= 0) {
     const b = col.weekBegin;
     if (col.weekEnd < 0) col.weekEnd = b + 1;
