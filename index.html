@@ -12,9 +12,11 @@
     tabs in the sheet won't break the dashboard. Columns are matched by their
     header text, so adding/moving columns is safe too.
   - "% Solicited" is computed from two weekly input columns to the right of
-    Notes: "Review Requests Sent" (Review Champ) and "First-Time Client Jobs
-    Completed" (Zoho, completed jobs excluding repeat/existing clients).
-    Weeks or tabs without both numbers show a dash.
+    Notes: "Review Requests Sent" (Review Champ, every client) divided by
+    "All Client Jobs Completed" (Zoho, every completed job, repeat clients
+    included), so both numbers count the same clients. "First-Time Client
+    Jobs Completed" is still read for reference only. Weeks or tabs without
+    both numbers show a dash; a week above 100% shows "100%+".
   - Historical scorecard tabs (e.g. "Q1 & Q2 2026") are listed in HISTORY_TABS
     and merged into the trend line / trailing averages automatically. Tabs
     named "Q<n> <year>" (e.g. "Q3 2026") for the last four quarters are
@@ -303,7 +305,7 @@ h1, h2, h3, h4, h5 { font-family: 'Syne', sans-serif; }
               <th class="py-2 px-3 font-medium text-center">&#128257; Referrals</th>
               <th class="py-2 px-3 font-medium text-center">&#9851;&#65039; Repeat</th>
               <th class="py-2 px-3 font-medium text-center">&#128293; Fan Score</th>
-              <th class="py-2 px-3 font-medium text-center" title="Review requests sent &divide; first-time client jobs completed (repeat clients excluded)">&#128202; % Solicited</th>
+              <th class="py-2 px-3 font-medium text-center" title="Review requests sent &divide; all client jobs completed that week">&#128202; % Solicited</th>
               <th class="py-2 px-3 font-medium">Notes</th>
             </tr>
           </thead>
@@ -812,7 +814,8 @@ function parseScorecard(rows) {
     weekBegin: 'week beginning', weekEnd: 'week ending', reviews: '5-star',
     mentions: 'mentioning staff', referrals: 'referred leads',
     repeat: 'repeat clients', fanScore: 'total fan score', notes: 'notes',
-    requests: 'requests sent', firstTimeJobs: 'first-time'
+    requests: 'requests sent', firstTimeJobs: 'first-time',
+    allJobs: 'all client jobs'
   });
   // Recover gviz-blanked header labels from the sheet's fixed column order:
   // Week Beginning, Week Ending, Reviews, Mentions, Referrals, Repeat,
@@ -829,6 +832,8 @@ function parseScorecard(rows) {
     if (col.notes < 0) col.notes = b + 7;
     if (col.requests < 0) col.requests = b + 8;
     if (col.firstTimeJobs < 0) col.firstTimeJobs = b + 9;
+    // b + 10 is the sheet's own % Solicited formula column.
+    if (col.allJobs < 0) col.allJobs = b + 11;
   }
   for (let i = hIdx + 1; i < rows.length; i++) {
     const r = rows[i];
@@ -851,14 +856,18 @@ function parseScorecard(rows) {
     const csvFanScore = parseInt(cellText(r, col.fanScore)) || 0;
     const fanScore = csvFanScore > 0 ? csvFanScore : (reviews + mentions + referrals + repeat);
     const notes = cellText(r, col.notes);
-    // % Solicited = review requests sent / first-time client jobs completed
-    // (repeat clients excluded). Null unless both inputs are filled in, so
-    // older tabs and not-yet-entered weeks render as a dash, not 0%.
+    // % Solicited = review requests sent / ALL client jobs completed that
+    // week. Review Champ sends to every client (repeat clients included), so
+    // the bottom number has to count every completed job too; dividing by
+    // first-time client jobs only is what pushed the rate past 100%.
+    // Null unless both inputs are filled in, so older tabs and
+    // not-yet-entered weeks render as a dash, not 0%.
     const requests = countOrNull(cellText(r, col.requests));
     const firstTimeJobs = countOrNull(cellText(r, col.firstTimeJobs));
-    const pctSolicited = (requests !== null && firstTimeJobs)
-      ? Math.round(requests / firstTimeJobs * 100) : null;
-    data.push({ weekBegin: cellText(r, col.weekBegin), weekEnd, reviews, mentions, referrals, repeat, fanScore, notes, requests, firstTimeJobs, pctSolicited });
+    const allJobs = countOrNull(cellText(r, col.allJobs));
+    const pctSolicited = (requests !== null && allJobs)
+      ? Math.round(requests / allJobs * 100) : null;
+    data.push({ weekBegin: cellText(r, col.weekBegin), weekEnd, reviews, mentions, referrals, repeat, fanScore, notes, requests, firstTimeJobs, allJobs, pctSolicited });
   }
   return data;
 }
@@ -1166,7 +1175,7 @@ function renderScorecardTable() {
       <td class="py-2 px-3 text-center">${w.referrals}</td>
       <td class="py-2 px-3 text-center">${w.repeat}</td>
       <td class="py-2 px-3 text-center font-bold ${fanScoreClass(w.fanScore)}">${w.fanScore}</td>
-      <td class="py-2 px-3 text-center"${w.pctSolicited === null ? '' : ` title="${w.requests} of ${w.firstTimeJobs} first-time client jobs"`}>${w.pctSolicited === null ? '&mdash;' : w.pctSolicited + '%'}</td>
+      <td class="py-2 px-3 text-center"${w.pctSolicited === null ? '' : ` title="${w.requests} requests for ${w.allJobs} jobs completed${w.pctSolicited > 100 ? ' (more requests than jobs: check this week\u2019s numbers)' : ''}"`}>${w.pctSolicited === null ? '&mdash;' : (w.pctSolicited > 100 ? '100%+' : w.pctSolicited + '%')}</td>
       <td class="py-2 px-3 text-gray-500 text-xs max-w-[200px] truncate">${w.notes}</td>
     </tr>
   `).join('');
